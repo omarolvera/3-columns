@@ -16,11 +16,12 @@ public static class ExcelReportWriter
         summary.Cell(5, 1).Value = "Dependencies"; summary.Cell(5, 2).Value = data.Dependencies.Count;
         summary.Cell(6, 1).Value = "Connections"; summary.Cell(6, 2).Value = data.Connections.Count;
         summary.Cell(7, 1).Value = "Warnings"; summary.Cell(7, 2).Value = data.Warnings.Count;
+        summary.Cell(8, 1).Value = "Dynamic dependencies"; summary.Cell(8, 2).Value = data.Dependencies.Count(d => d.IsDynamic);
         summary.Columns().AdjustToContents();
 
         var deps = wb.Worksheets.Add("Dependencies");
-        WriteTable(deps, new[] { "Server", "Database", "Schema", "Object", "Object Type", "Operation", "Package", "Task Name", "Connection Manager", "Connection DTSID", "Source File", "Line", "Confidence", "Notes" },
-            data.Dependencies.Select(d => new object?[] { d.Server, d.Database, d.Schema, d.ObjectName, d.ObjectType, d.Operation, d.Package, d.TaskName, d.ConnectionManager, d.ConnectionId, d.SourceFile, d.Line, d.Confidence, d.Notes }));
+        WriteTable(deps, new[] { "Server", "Database", "Schema", "Object", "Object Type", "Operation", "Package", "Task Name", "Connection Manager", "Connection DTSID", "Source Property", "Source Kind", "Variables Referenced", "Is Dynamic", "Source File", "Line", "Confidence", "Notes" },
+            data.Dependencies.Select(d => new object?[] { d.Server, d.Database, d.Schema, d.ObjectName, d.ObjectType, d.Operation, d.Package, d.TaskName, d.ConnectionManager, d.ConnectionId, d.SourceProperty, d.SourceKind, d.VariablesReferenced, d.IsDynamic, d.SourceFile, d.Line, d.Confidence, d.Notes }));
 
         var conns = wb.Worksheets.Add("Connections");
         WriteTable(conns, new[] { "Package", "Name", "DTSID", "Server", "Database", "Provider", "Source File", "Safe Connection String" },
