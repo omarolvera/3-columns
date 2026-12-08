@@ -1,0 +1,71 @@
+namespace SSISDependencyScanner;
+
+public static class ProdValidationScriptWriter
+{
+    public static void Write(ScanResult result, string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var deps = result.Dependencies
+            .Where(d => !string.IsNullOrWhiteSpace(d.Database) && !string.IsNullOrWhiteSpace(d.ObjectName))
+            .GroupBy(d => $"{d.Server}|{d.Database}|{d.Schema}|{d.ObjectName}", StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .OrderBy(d => d.Database).ThenBy(d => d.Schema).ThenBy(d => d.ObjectName)
+            .ToList();
+
+        using var w = new StreamWriter(path, false, new System.Text.UTF8Encoding(true));
+        w.WriteLine("-- SSIS Dependency Scanner - PROD dependency validation");
+        w.WriteLine("-- Read-only against application databases. Run manually in the intended PROD SQL Server instance.");
+        w.WriteLine("-- Uses a session-scoped table variable only; no persistent objects or data are modified.");
+        w.WriteLine("-- Review permissions and validate this script in a non-production environment first.");
+        w.WriteLine("SET NOCOUNT ON;");
+        w.WriteLine("DECLARE @Results TABLE (DatabaseName sysname, SchemaName sysname, ObjectName sysname, ObjectType nvarchar(20), ExistsInProd bit, SourceFile nvarchar(4000), Package nvarchar(4000));");
+        w.WriteLine();
+
+        int i = 0;
+        foreach (var d in deps)
+        {
+            i++;
+            var dbLiteral = Lit(d.Database);
+            var schemaValue = string.IsNullOrWhiteSpace(d.Schema) ? "dbo" : d.Schema;
+            var schemaLiteral = Lit(schemaValue);
+            var objectLiteral = Lit(d.ObjectName);
+            var sourceLiteral = Lit(d.SourceFile);
+            var packageLiteral = Lit(d.Package);
+            var foundVar = $"@Found{i}";
+            var databaseQuoted = Q(d.Database);
+
+            w.WriteLine($"-- {i}. {d.Database}.{schemaValue}.{d.ObjectName} | {d.Operation} | {d.SourceFile}");
+            w.WriteLine($"DECLARE {foundVar} bit = 0;");
+            w.WriteLine($"IF DB_ID(N'{dbLiteral}') IS NOT NULL");
+            w.WriteLine("BEGIN");
+            w.WriteLine($"    EXEC {databaseQuoted}.sys.sp_executesql");
+            w.WriteLine($"        N'SELECT @found = CASE WHEN EXISTS (SELECT 1 FROM sys.objects o INNER JOIN sys.schemas s ON s.schema_id = o.schema_id WHERE s.name = N''{schemaLiteral}'' AND o.name = N''{objectLiteral}'' AND o.type IN (''U'', ''V'')) THEN 1 ELSE 0 END',");
+            w.WriteLine("        N'@found bit OUTPUT',");
+            w.WriteLine($"        @found = {foundVar} OUTPUT;");
+            w.WriteLine("END;");
+            w.WriteLine($"INSERT INTO @Results (DatabaseName, SchemaName, ObjectName, ObjectType, ExistsInProd, SourceFile, Package)");
+            w.WriteLine($"VALUES (N'{dbLiteral}', N'{schemaLiteral}', N'{objectLiteral}', N'{Lit(d.ObjectType)}', {foundVar}, N'{sourceLiteral}', N'{packageLiteral}');");
+            w.WriteLine();
+        }
+
+        w.WriteLine("-- Individual validation results");
+        w.WriteLine("SELECT DatabaseName, SchemaName, ObjectName, ObjectType,");
+        w.WriteLine("       CASE WHEN ExistsInProd = 1 THEN 'PASS' ELSE 'FAIL' END AS Status,");
+        w.WriteLine("       SourceFile, Package");
+        w.WriteLine("FROM @Results");
+        w.WriteLine("ORDER BY DatabaseName, SchemaName, ObjectName;");
+        w.WriteLine();
+        w.WriteLine("-- Summary");
+        w.WriteLine("SELECT COUNT(*) AS TotalChecked,");
+        w.WriteLine("       COALESCE(SUM(CASE WHEN ExistsInProd = 1 THEN 1 ELSE 0 END), 0) AS ExistingObjects,");
+        w.WriteLine("       COALESCE(SUM(CASE WHEN ExistsInProd = 0 THEN 1 ELSE 0 END), 0) AS MissingObjects");
+        w.WriteLine("FROM @Results;");
+        w.WriteLine();
+        w.WriteLine("-- Note: dependencies without a database name are omitted from automatic PROD checks.");
+        w.WriteLine($"-- Omitted dependencies (missing database): {result.Dependencies.Count(d => string.IsNullOrWhiteSpace(d.Database))}");
+        w.WriteLine("-- Dynamic SQL, Script Tasks, external stored procedures and runtime expressions may contain additional dependencies.");
+    }
+
+    private static string Lit(string value) => (value ?? "").Replace("'", "''");
+    private static string Q(string value) => "[" + value.Replace("]", "]]") + "]";
+}
